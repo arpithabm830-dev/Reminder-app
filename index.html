@@ -1,0 +1,196 @@
+<!doctype html>
+
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simple Reminder App</title>
+  <style>
+    :root{--accent:#2563eb;--bg:#f8fafc;--card:#ffffff}
+    body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial; background:var(--bg); margin:0; padding:24px; color:#0f172a}
+    .container{max-width:900px;margin:0 auto}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    .card{background:var(--card);box-shadow:0 6px 18px rgba(2,6,23,0.06);border-radius:12px;padding:18px}
+    form{display:grid;grid-template-columns:1fr 220px 140px;gap:12px}
+    input[type=text], input[type=datetime-local]{padding:10px;border:1px solid #e6eef7;border-radius:8px;font-size:14px}
+    button{background:var(--accent);color:white;padding:10px 12px;border:0;border-radius:8px;font-weight:600;cursor:pointer}
+    .list{margin-top:16px;display:grid;gap:10px}
+    .item{display:flex;justify-content:space-between;align-items:center;padding:12px;border-radius:10px;border:1px solid #eef6ff}
+    .muted{color:#475569;font-size:13px}
+    .controls{display:flex;gap:8px}
+    .ghost{background:transparent;color:var(--accent);border:1px solid #dbeafe;padding:8px;border-radius:8px;cursor:pointer}
+    footer{margin-top:18px;font-size:13px;color:#475569}
+    /* modal */
+    .modal-backdrop{position:fixed;inset:0;background:rgba(2,6,23,0.45);display:none;align-items:center;justify-content:center}
+    .modal{background:white;padding:20px;border-radius:12px;max-width:420px;width:94%;box-shadow:0 12px 30px rgba(2,6,23,0.25)}
+    .modal h3{margin:0 0 8px}
+    .small{font-size:13px;color:#475569}
+    @media(max-width:640px){form{grid-template-columns:1fr;}
+      input[type=datetime-local]{width:100%}
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="card" style="display:inline-block;padding:10px;border-radius:10px;margin-right:10px">🔔</div>
+      <div>
+        <h1>Simple Reminder App</h1>
+        <div class="muted">Add reminders, get popups and snooze for 10 minutes.</div>
+      </div>
+    </header><section class="card">
+  <form id="reminderForm">
+    <input id="message" type="text" placeholder="What do you want to remember?" required />
+    <input id="datetime" type="datetime-local" required />
+    <button type="submit">Add Reminder</button>
+  </form>
+
+  <div class="list" id="list"></div>
+  <footer>
+    Tip: Allow browser notifications for background alerts. Reminders persist in this browser (localStorage).
+  </footer>
+</section>
+
+  </div>  <!-- modal -->  <div id="backdrop" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="modalTitle">Reminder</h3>
+      <p id="modalTime" class="small"></p>
+      <div style="height:12px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button id="snoozeBtn" class="ghost">Remind after 10 min</button>
+        <button id="okBtn">OK</button>
+      </div>
+    </div>
+  </div>  <script>
+    // Simple Reminder App (single file)
+    const form = document.getElementById('reminderForm');
+    const messageInput = document.getElementById('message');
+    const datetimeInput = document.getElementById('datetime');
+    const listEl = document.getElementById('list');
+    const backdrop = document.getElementById('backdrop');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalTime = document.getElementById('modalTime');
+    const okBtn = document.getElementById('okBtn');
+    const snoozeBtn = document.getElementById('snoozeBtn');
+
+    let reminders = [];
+    let activeReminder = null;
+
+    function load() {
+      try{
+        reminders = JSON.parse(localStorage.getItem('reminders') || '[]');
+      }catch(e){reminders = []}
+      renderList();
+    }
+
+    function save(){
+      localStorage.setItem('reminders', JSON.stringify(reminders));
+    }
+
+    function renderList(){
+      if(!reminders.length){
+        listEl.innerHTML = '<div class="muted" style="padding:12px">No reminders yet — add one above.</div>';
+        return;
+      }
+      reminders.sort((a,b)=>a.time-b.time);
+      listEl.innerHTML = reminders.map(r=>{
+        const t = new Date(r.time);
+        return `<div class="item"><div><strong>${escapeHtml(r.text)}</strong><div class="muted">${t.toLocaleString()}</div></div><div class="controls"><button class="ghost" data-id="${r.id}" data-action="delete">Delete</button><button class="ghost" data-id="${r.id}" data-action="trigger">Trigger</button></div></div>`
+      }).join('');
+    }
+
+    function scheduleChecks(){
+      // check every second for due reminders (keeps responsiveness)
+      setInterval(()=>{
+        const now = Date.now();
+        for(const r of reminders){
+          if(!r.fired && r.time <= now){
+            r.fired = true; // mark to avoid duplicate
+            save();
+            triggerReminder(r);
+          }
+        }
+      },1000);
+    }
+
+    function triggerReminder(r){
+      activeReminder = r;
+      // show modal
+      modalTitle.textContent = r.text;
+      modalTime.textContent = `Scheduled: ${new Date(r.time).toLocaleString()}`;
+      backdrop.style.display = 'flex';
+
+      // try browser notification
+      try{
+        if(window.Notification && Notification.permission === 'granted'){
+          const n = new Notification('Reminder', {body: r.text});
+          n.onclick = ()=>window.focus();
+        }
+      }catch(e){console.warn(e)}
+    }
+
+    okBtn.addEventListener('click',()=>{
+      if(!activeReminder) return closeModal();
+      // remove reminder
+      reminders = reminders.filter(x=>x.id!==activeReminder.id);
+      save(); renderList(); closeModal(); activeReminder = null;
+    });
+
+    snoozeBtn.addEventListener('click',()=>{
+      if(!activeReminder) return closeModal();
+      activeReminder.time = Date.now() + 10*60*1000; // 10 minutes
+      activeReminder.fired = false;
+      save(); renderList(); closeModal(); activeReminder = null;
+    });
+
+    backdrop.addEventListener('click',(e)=>{
+      if(e.target===backdrop) closeModal();
+    });
+
+    function closeModal(){ backdrop.style.display='none'; }
+
+    form.addEventListener('submit', (e)=>{
+      e.preventDefault();
+      const text = messageInput.value.trim();
+      const dt = datetimeInput.value;
+      if(!text || !dt) return alert('Please enter message and date/time');
+      const time = new Date(dt).getTime();
+      if(isNaN(time)) return alert('Invalid date/time');
+      const id = 'r_'+Math.random().toString(36).slice(2,9);
+      reminders.push({id,text,time,fired:false});
+      save(); renderList(); form.reset();
+    });
+
+    listEl.addEventListener('click',(e)=>{
+      const btn = e.target.closest('button');
+      if(!btn) return;
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      if(action==='delete'){
+        reminders = reminders.filter(r=>r.id!==id);
+        save(); renderList();
+      }else if(action==='trigger'){
+        const r = reminders.find(x=>x.id===id);
+        if(r) triggerReminder(r);
+      }
+    });
+
+    // request notification permission politely
+    function askNotification(){
+      if(!('Notification' in window)) return;
+      if(Notification.permission === 'default'){
+        const allow = confirm('Allow browser notifications for reminders? (recommended)');
+        if(allow) Notification.requestPermission();
+      }
+    }
+
+    // helpers
+    function escapeHtml(s){
+      return s.replace(/[&<>\"']/g, (c)=>({"&":"&amp;","<":"&lt;","}":"&gt;",'"':'&quot;',"'":"&#39;"}[c]||c));
+    }
+
+    // fallback: if page reloads, mark past reminders as not fired so they can still be triggered
+    window.addEventListener('load',()=>{ load(); askNotification(); scheduleChecks(); });
+  </script></body>
+</html>
